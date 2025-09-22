@@ -1,0 +1,210 @@
+<!DOCTYPE html>
+<html lang="bn">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>ইনকাম অ্যাপ</title>
+  <script src="https://cdn.tailwindcss.com"></script>
+  <script src="https://telegram.org/js/telegram-web-app.js"></script>
+</head>
+<body class="bg-gray-100 dark:bg-gray-900 text-gray-900 dark:text-white">
+
+  <!-- হেডার -->
+  <header class="bg-indigo-600 text-white p-4 flex justify-between items-center">
+    <h1 class="text-xl font-bold">ইনকাম অ্যাপ</h1>
+    <div class="flex items-center space-x-2">
+      <button onclick="openAdminLogin()" class="bg-white text-indigo-600 px-2 py-1 rounded text-xs font-bold">
+        Admin
+      </button>
+      <div id="user-id-container" class="text-xs"></div>
+    </div>
+  </header>
+
+  <!-- মূল কনটেন্ট -->
+  <main id="main-content" class="p-4"></main>
+
+  <!-- নেভিগেশন -->
+  <nav class="fixed bottom-0 left-0 right-0 bg-white dark:bg-gray-800 border-t border-gray-200 dark:border-gray-700 flex justify-around p-2">
+    <button onclick="changeScreen('dashboard')" class="flex flex-col items-center text-sm">
+      🏠 <span>Dashboard</span>
+    </button>
+    <button onclick="changeScreen('wallet')" class="flex flex-col items-center text-sm">
+      💳 <span>Wallet</span>
+    </button>
+    <button onclick="changeScreen('referral')" class="flex flex-col items-center text-sm">
+      👥 <span>Referral</span>
+    </button>
+  </nav>
+
+  <!-- মডাল -->
+  <div id="modal" class="fixed inset-0 bg-black bg-opacity-60 flex items-center justify-center hidden">
+    <div class="bg-white dark:bg-gray-800 p-6 rounded-xl shadow-xl w-11/12 max-w-md">
+      <h2 id="modal-title" class="text-xl font-bold mb-2"></h2>
+      <p id="modal-message" class="mb-4"></p>
+      <div class="text-center">
+        <button onclick="hideModal()" class="bg-indigo-600 text-white px-6 py-2 rounded-lg font-bold">ঠিক আছে</button>
+      </div>
+    </div>
+  </div>
+
+  <!-- Admin Login Modal -->
+  <div id="admin-login" class="fixed inset-0 bg-black bg-opacity-60 flex items-center justify-center hidden">
+    <div class="bg-white dark:bg-gray-800 p-6 rounded-xl shadow-xl w-11/12 max-w-md">
+      <h2 class="text-xl font-bold mb-2">🔑 Admin Login</h2>
+      <input type="password" id="admin-password" placeholder="Enter Password" class="border p-2 w-full rounded mb-4" />
+      <div class="text-center">
+        <button onclick="checkAdminPassword()" class="bg-indigo-600 text-white px-6 py-2 rounded-lg font-bold">Login</button>
+        <button onclick="closeAdminLogin()" class="ml-2 bg-gray-400 text-white px-6 py-2 rounded-lg font-bold">Cancel</button>
+      </div>
+    </div>
+  </div>
+
+  <!-- Admin Panel -->
+  <div id="admin-panel" class="hidden p-4">
+    <h2 class="text-2xl font-bold mb-4">📋 Withdrawal Requests</h2>
+    <ul id="withdrawal-list" class="space-y-2"></ul>
+    <button onclick="logoutAdmin()" class="mt-4 bg-red-600 text-white px-4 py-2 rounded">Logout</button>
+  </div>
+
+  <script>
+    let isAdmin = false;
+    let withdrawalRequests = [];
+    let userWallet = null; 
+    let mainBalance = 0;
+    let referralBonus = 0;
+
+    const telegram = window.Telegram.WebApp;
+    const currentUsername = telegram.initDataUnsafe?.user?.username || "guest";
+    let userReferral = null;
+
+    function changeScreen(screen) {
+      document.getElementById("admin-panel").classList.add("hidden");
+      const main = document.getElementById("main-content");
+      main.classList.remove("hidden");
+
+      if(screen === "dashboard") renderDashboard();
+      else if(screen === "wallet") main.innerHTML = `<h2 class="text-xl font-bold mb-4">💳 Wallet সেট করুন</h2>
+        <input type="text" id="wallet-number" placeholder="Wallet Number" class="border p-2 w-full rounded mb-4" />
+        <button onclick="saveWallet()" class="bg-indigo-600 text-white px-4 py-2 rounded">Save Wallet</button>`;
+      else if(screen === "referral") renderReferral();
+      else if(screen === "admin" && isAdmin) {
+        document.getElementById("main-content").classList.add("hidden");
+        document.getElementById("admin-panel").classList.remove("hidden");
+      }
+    }
+
+    function renderDashboard() {
+      const main = document.getElementById("main-content");
+      main.innerHTML = `<h2 class='text-xl font-bold mb-4'>📊 Dashboard</h2>`;
+      main.innerHTML += `<p id="dashboard-balance" class="mb-2">💰 Main Balance: ${mainBalance}৳ + Referral Bonus: ${referralBonus}৳</p>`;
+
+      if(userWallet) main.innerHTML += `<p class="mb-2">💳 আপনার Wallet: <b>${userWallet}</b></p>`;
+      else main.innerHTML += `<button onclick="redirectToWallet()" class="bg-green-600 text-white px-4 py-2 rounded mb-4">Wallet যোগ করুন</button>`;
+
+      main.innerHTML += `<button onclick="subscribeChannel()" class="bg-blue-600 text-white px-4 py-2 rounded mb-2">Subscribe to @click_nest (+50৳)</button>`;
+      main.innerHTML += `<button onclick="watchAds()" class="bg-yellow-500 text-black px-4 py-2 rounded mb-4">🎬 Ads দেখুন</button>`;
+
+      main.innerHTML += `<h3 class="font-bold mb-2">💰 Withdrawal History</h3>`;
+      if(withdrawalRequests.length === 0) main.innerHTML += `<p>কোনও withdraw request করা হয়নি।</p>`;
+      else withdrawalRequests.forEach((req, i) => {
+        main.innerHTML += `<div class="p-2 border rounded mb-2">#${i+1} - <b>${req.amount}৳</b> at ${req.time}</div>`;
+      });
+    }
+
+    function renderReferral() {
+      const main = document.getElementById("main-content");
+      const referralLink = userReferral || `https://t.me/YourBot?start=${currentUsername}`;
+      main.innerHTML = `
+        <h2 class="text-xl font-bold mb-4">👥 Referral</h2>
+        <p class="mb-2">আপনার স্বয়ংক্রিয় Referral Link:</p>
+        <p class="bg-gray-200 dark:bg-gray-700 p-2 rounded break-all">${referralLink}</p>
+        <button onclick="copyReferral('${referralLink}')" class="mt-2 bg-indigo-600 text-white px-4 py-2 rounded">Copy Link</button>
+      `;
+    }
+
+    function redirectToWallet() { changeScreen("wallet"); }
+
+    function saveWallet() {
+      const number = document.getElementById("wallet-number").value.trim();
+      if(number === "") { alert("Wallet Number অবশ্যই দিতে হবে!"); return; }
+      userWallet = number;
+      showModal("✅ সফল", `আপনার Wallet ${userWallet} হিসেবে সংরক্ষিত হয়েছে।`);
+      changeScreen("dashboard");
+    }
+
+    function requestWithdrawal(amount) {
+      if(!userWallet) { showModal("⚠️ Warning", "আপনার Wallet নেই। প্রথমে Wallet যোগ করুন।"); return; }
+      withdrawalRequests.push({ user: currentUsername, amount, time: new Date().toLocaleString() });
+      showModal("✅ সফল", `আপনার ${amount}৳ Withdraw রিকোয়েস্ট গ্রহণ করা হলো।`);
+      updateAdminPanel();
+      renderDashboard();
+    }
+
+    function updateAdminPanel() {
+      const list = document.getElementById("withdrawal-list");
+      list.innerHTML = "";
+      withdrawalRequests.forEach((req, i) => {
+        list.innerHTML += `<li class="p-2 border rounded">#${i+1} - ${req.user} requested <b>${req.amount}৳</b> at ${req.time}</li>`;
+      });
+    }
+
+    function watchAds() {
+      const adsLink = "https://example.com/ads"; 
+      window.open(adsLink, "_blank");
+    }
+
+    function copyReferral(link) {
+      navigator.clipboard.writeText(link)
+        .then(() => showModal("✅ সফল", "Referral Link কপি হয়েছে।"))
+        .catch(() => alert("কপি করা সম্ভব হয়নি।"));
+    }
+
+    function subscribeChannel() {
+      const confirmed = confirm("আপনি কি সত্যিই @click_nest চ্যানেলটি subscribe করেছেন?");
+      if(confirmed) {
+        mainBalance += 50;
+        renderDashboard();
+        showModal("🎉 ধন্যবাদ!", "আপনি +50৳ পেয়েছেন @click_nest subscribe করার জন্য।");
+      }
+    }
+
+    function showModal(title, message) {
+      document.getElementById("modal-title").innerText = title;
+      document.getElementById("modal-message").innerText = message;
+      document.getElementById("modal").classList.remove("hidden");
+    }
+
+    function hideModal() {
+      document.getElementById("modal").classList.add("hidden");
+    }
+
+    function openAdminLogin() {
+      document.getElementById("admin-login").classList.remove("hidden");
+    }
+
+    function closeAdminLogin() {
+      document.getElementById("admin-login").classList.add("hidden");
+    }
+
+    function checkAdminPassword() {
+      const pass = document.getElementById("admin-password").value;
+      if(pass === "admin123") {
+        isAdmin = true;
+        closeAdminLogin();
+        changeScreen("admin");
+      } else {
+        alert("Password ভুল হয়েছে!");
+      }
+    }
+
+    function logoutAdmin() {
+      isAdmin = false;
+      changeScreen("dashboard");
+    }
+
+    document.getElementById("user-id-container").innerText = currentUsername;
+    changeScreen("dashboard");
+  </script>
+
+</body>
+</html>
